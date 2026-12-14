@@ -75,7 +75,7 @@ describe('lib/client.js 浏览器侧可加载性', () => {
   it('模块求值不抛错，并导出 apply/inject', () => {
     const mod = loadClientBundle()
     expect(typeof mod.apply).toBe('function')
-    expect(mod.inject).toEqual(['slots', 'locale'])
+    expect(mod.inject).toEqual(['slots'])
   })
 
   it('apply(ctx) 注册话筒按钮与设置分区，且两者都能渲染出 HTML', async () => {
@@ -84,26 +84,7 @@ describe('lib/client.js 浏览器侧可加载性', () => {
     const mod = loadClientBundle()
 
     const registered: { name: string; component: React.ComponentType<Record<string, unknown>>; props: Record<string, unknown> }[] = []
-    const dicts = new Map<string, { zh?: Record<string, string>; en?: Record<string, string> }>()
     const ctx = {
-      effect(cb: () => unknown) {
-        cb()
-        return () => {}
-      },
-      locale: {
-        register(ns: string, d: { zh?: Record<string, string>; en?: Record<string, string> }) {
-          dicts.set(ns, d)
-          return () => dicts.delete(ns)
-        },
-        bind(ns: string) {
-          return (key: string, vars?: Record<string, unknown>) => {
-            const d = dicts.get(ns) ?? {}
-            let s = d.zh?.[key] ?? d.en?.[key] ?? key
-            for (const [k, v] of Object.entries(vars ?? {})) s = s.replaceAll(`{${k}}`, String(v))
-            return s
-          }
-        },
-      },
       slots: {
         inject(_name: string, run?: () => unknown) {
           return run?.() ?? (() => {})

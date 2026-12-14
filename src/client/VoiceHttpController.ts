@@ -131,6 +131,11 @@ export class VoiceHttpController {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
       })
+      // 等授权期间用户点了取消：不能再继续开 AudioContext / 调 /start。
+      if (this.stopped) {
+        stream.getTracks().forEach((track) => { track.stop() })
+        return
+      }
       this.stream = stream
       const audio = new AudioContext({ sampleRate: 16000 })
       this.audio = audio
@@ -146,6 +151,7 @@ export class VoiceHttpController {
       source.connect(node)
       this.node = node
 
+      if (this.stopped) { this.release(); return }
       const level = this.level()
       const res = await fetch(`${API}/start`, {
         method: 'POST',
@@ -157,7 +163,18 @@ export class VoiceHttpController {
         }),
       })
       const data = await res.json() as { id?: string; error?: string }
-      if (this.stopped) { this.release(); return }
+      if (this.stopped) {
+        // 请求已发出后才取消：宿主可能已经建了会话，顺手把它结束掉。
+        if (typeof data.id === 'string' && data.id !== '') {
+          void fetch(`${API}/end`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ id: data.id }),
+          }).catch(() => {})
+        }
+        this.release()
+        return
+      }
       if (!res.ok || typeof data.id !== 'string') {
         throw new Error(data.error ?? `HTTP ${res.status}`)
       }
@@ -167,6 +184,7 @@ export class VoiceHttpController {
       this.flushTimer = setInterval(() => { void this.flush() }, FLUSH_MS)
       this.startTick()
     } catch (err) {
+      if (this.stopped) { this.release(); return }
       this.cb.onError(err instanceof Error ? err.message : '无法连接语音服务')
       this.release()
       this.setState('failed')
@@ -196,6 +214,7 @@ export class VoiceHttpController {
   private async flush(): Promise<void> {
     if (this.inflight || this.pendingBytes === 0 || this.sessionId === '') return
     this.inflight = true
+    const sessionId = this.sessionId
     const chunks = this.pending
     this.pending = []
     this.pendingBytes = 0
@@ -204,12 +223,14 @@ export class VoiceHttpController {
     let offset = 0
     for (const c of chunks) { body.set(c, offset); offset += c.byteLength }
     try {
-      const res = await fetch(`${API}/chunk?id=${encodeURIComponent(this.sessionId)}`, {
+      const res = await fetch(`${API}/chunk?id=${encodeURIComponent(sessionId)}`, {
         method: 'POST',
         headers: { 'content-type': 'application/octet-stream' },
         body,
         signal: timeoutSignal(CHUNK_TIMEOUT_MS),
       })
+      // 已取消/已换新会话：晚到的响应不该把文字写回输入框。
+      if (this.sessionId !== sessionId) return
       if (res.status === 404) {
         // 会话没了（宿主重启/被回收），不能继续假装在录。
         this.finishRemotely('识别会话已失效')
@@ -241,9 +262,15 @@ export class VoiceHttpController {
   }
 
   async stop(): Promise<void> {
+    if (this.state === 'acquiring') { this.cancel(); return }
     if (this.state !== 'listening') return
     this.setState('thinking')
     this.clearTimer()
+    await this.flush()
+    // 此刻可能有一批 chunk 正飞着、另一批还在 pending；等前一批落地，
+    // 再把尾巴补发完，最后才 /end。直接 await flush() 会在 inflight 时
+    // 立即返回，导致最后 200ms 左右的字被截掉。
+    while (this.inflight) await new Promise<void>((resolve) => { setTimeout(resolve, 20) })
     await this.flush()
     this.stopCapture()
     const level = this.level()
@@ -298,6 +325,8 @@ export class VoiceHttpController {
 
   /** 取消：停止采集、丢弃本轮，草稿恢复为开始前的样子。 */
   cancel(): void {
+    if (this.state === 'idle' || this.state === 'thinking') return
+    const restore = this.state === 'listening'
     this.stopped = true
     this.clearTimer()
     this.stopCapture()
@@ -309,8 +338,10 @@ export class VoiceHttpController {
       }).catch(() => {})
       this.sessionId = ''
     }
+    if (restore) this.cb.onText(this.base)
     this.pending = []
     this.pendingBytes = 0
+    this.base = ''
     this.setState('idle')
   }
 

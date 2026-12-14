@@ -3,15 +3,14 @@
  * API Key 由宿主进程从环境变量或 ~/.dsh/.credentials.yaml 读取，前端不碰。
  */
 import { useState, type ReactElement } from 'react'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   DEFAULT_MAX_MINUTES,
   KEY_MAX_MINUTES,
   clampMaxMinutes,
 } from './VoiceHttpController.ts'
 
-export type VoiceSettingsSectionProps =
-  PropsRuntime<'settings.section'> & PropsLocale<'voice'>
+export type VoiceSettingsSectionProps = PropsRuntime<'settings.section'>
 
 const KEY_LEVEL = 'dsh-voice-polish-level'
 const KEY_LEGACY = 'dsh-voice-polish'

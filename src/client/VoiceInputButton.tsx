@@ -8,15 +8,14 @@
  * - 录音时显示 mm:ss，剩不到 30 秒转琥珀色；到上限自动停止会弹提示。
  */
 import { useEffect, useRef, useState } from 'react'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   DEFAULT_MAX_MINUTES,
   VoiceHttpController,
   type WeldState,
 } from './VoiceHttpController.ts'
 
-export type VoiceInputButtonProps =
-  PropsRuntime<'conversation.input.left'> & PropsLocale<'voice'>
+export type VoiceInputButtonProps = PropsRuntime<'conversation.input.right'>
 
 const ACTIVE: ReadonlySet<WeldState> = new Set(['acquiring', 'listening', 'thinking'])
 const RED = '#ef4444'
@@ -95,7 +94,7 @@ export function VoiceInputButton({ inputActions }: VoiceInputButtonProps) {
       : thinking
         ? '正在整理…'
         : acquiring
-          ? '正在连接麦克风…'
+          ? '正在连接麦克风…（点击取消）'
           : `语音输入（单次最长 ${Math.round(limitMs / 60_000)} 分钟）`)
 
   const message = error ?? notice?.text ?? null

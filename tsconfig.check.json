@@ -12,5 +12,5 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "baseUrl": "."
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "shims.d.ts"]
+  "include": ["src/**/*.ts", "src/**/*.tsx"]
 }

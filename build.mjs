@@ -1,7 +1,7 @@
 /**
  * 打包脚本（重建版，原作者那台机器上的 build.mjs 没随 tarball 带过来）。
  *
- * 产出两个文件，格式与 0.1.0 已发布的 lib/ 完全一致：
+ * 产出两个文件：
  *   lib/index.js   宿主侧：esbuild format=esm，platform=node，ws 外部依赖
  *   lib/client.js  客户端：esbuild format=cjs，再套一层 __ModuleLoader__.load 外壳
  *
@@ -71,24 +71,11 @@ const clientBody = await bundle({
   external: ['react', 'react-dom', 'react/jsx-runtime', '@deepseek-ai/*'],
 })
 
-// package.json 的 exports["./invariant"] 指向它；宿主 bundle 里已内联，这个文件是给外部 import 用的。
-const invariant = await bundle({
-  entryPoints: [resolve(root, 'src/invariant.ts')],
-  platform: 'node',
-  format: 'esm',
-  target: 'node22',
-  external: ['@deepseek-ai/*'],
-})
-
 await mkdir(resolve(root, 'lib'), { recursive: true })
 await writeFile(resolve(root, 'lib/index.js'), host, 'utf8')
-await writeFile(resolve(root, 'lib/invariant.js'), invariant, 'utf8')
 // 客户端 bundle 里的 `require("react")` 由宿主的 __ModuleLoader__ 提供。
 await writeFile(resolve(root, 'lib/client.js'), CLIENT_HEAD + clientBody + CLIENT_TAIL, 'utf8')
 
 const existing = await readFile(resolve(root, 'lib/index.js'), 'utf8')
 console.log(`lib/index.js   ${existing.length} bytes`)
-console.log(`lib/invariant.js ${invariant.length} bytes`)
 console.log(`lib/client.js  ${(CLIENT_HEAD + clientBody + CLIENT_TAIL).length} bytes`)
-console.log('注意：lib/types/*.d.ts 不由本脚本生成（esbuild 不产类型），需要时用 tsc --emitDeclarationOnly 补。')
-

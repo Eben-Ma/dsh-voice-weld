@@ -221,4 +221,89 @@ describe('停止与断连都必须回到 idle', () => {
     expect(rec.errors.join('')).toContain('没有识别到语音')
     expect(rec.states.at(-1)).toBe('idle')
   })
+
+  it('Esc 取消会恢复原草稿，迟到的 chunk 不会把文字写回来', async () => {
+    const textarea = document.createElement('textarea')
+    textarea.value = '原来的草稿'
+    document.body.append(textarea)
+    let releaseChunk: ((res: Response) => void) | null = null
+    const fetchStub = vi.fn(async (url: string) => {
+      if (url.includes('/start')) return jsonResponse({ id: 'sess-cancel' })
+      if (url.includes('/chunk')) {
+        return await new Promise<Response>((resolve) => { releaseChunk = resolve })
+      }
+      return jsonResponse({})
+    })
+    ;(globalThis as Record<string, unknown>).fetch = fetchStub
+    const { controller, rec } = makeController()
+    await controller.start()
+    pushFrames()
+    await vi.waitFor(() => { expect(releaseChunk).not.toBeNull() })
+    controller.cancel()
+    expect(rec.texts.at(-1)).toBe('原来的草稿')
+    expect(controller.isActive).toBe(false)
+    releaseChunk!(jsonResponse({ partial: '迟到的识别' }))
+    await new Promise((resolve) => { setTimeout(resolve, 0) })
+    expect(rec.texts.at(-1)).toBe('原来的草稿')
+  })
+
+  it('acquiring 阶段点停止：取消连接，不再调用 /start', async () => {
+    let releaseGum: ((stream: unknown) => void) | null = null
+    const track = { stop: vi.fn() }
+    const getUserMedia = vi.fn(() => new Promise((resolve) => { releaseGum = resolve }))
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia },
+    })
+    const fetchStub = vi.fn(async () => jsonResponse({ id: '不应创建' }))
+    ;(globalThis as Record<string, unknown>).fetch = fetchStub
+    const { controller, rec } = makeController()
+    const starting = controller.start()
+    expect(rec.states).toEqual(['acquiring'])
+    await controller.stop()
+    expect(rec.states.at(-1)).toBe('idle')
+    releaseGum!({ getTracks: () => [track] })
+    await starting
+    expect(track.stop).toHaveBeenCalled()
+    expect(fetchStub).not.toHaveBeenCalled()
+  })
+
+  it('停止时等 in-flight 的 chunk 回来，再补发尾巴才 /end', async () => {
+    localStorage.setItem('dsh-voice-polish-level', '0')
+    let releaseFirst: (() => void) | null = null
+    let chunkCalls = 0
+    const chunkBodies: Uint8Array[] = []
+    const order: string[] = []
+    const fetchStub = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/start')) return jsonResponse({ id: 'sess-tail' })
+      if (url.includes('/chunk')) {
+        chunkCalls += 1
+        chunkBodies.push(new Uint8Array(init?.body as Uint8Array))
+        if (chunkCalls === 1) await new Promise<void>((resolve) => { releaseFirst = resolve })
+        return jsonResponse({ partial: '' })
+      }
+      if (url.includes('/end')) {
+        order.push('end')
+        return jsonResponse({ final: '好', ended: true })
+      }
+      return jsonResponse({ text: '' })
+    })
+    ;(globalThis as Record<string, unknown>).fetch = fetchStub
+    const { controller, rec } = makeController()
+    await controller.start()
+    pushFrames(16)
+    // 第一批正在飞时又来了 8 帧（< 64 KB 阈值），它们会留在 pending 里。
+    pushFrames(8)
+    await vi.waitFor(() => { expect(releaseFirst).not.toBeNull() })
+    const stopping = controller.stop()
+    await Promise.resolve()
+    expect(order).toEqual([])
+    releaseFirst!()
+    await stopping
+    expect(chunkCalls).toBe(2)
+    expect(chunkBodies.reduce((n, body) => n + body.byteLength, 0)).toBe(24 * 2048 * 2)
+    expect(order).toEqual(['end'])
+    expect(rec.texts.at(-1)).toBe('好')
+    expect(rec.states.at(-1)).toBe('idle')
+  })
 })
